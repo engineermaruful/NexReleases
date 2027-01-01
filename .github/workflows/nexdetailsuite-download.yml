@@ -1,0 +1,57 @@
+name: NexDetailSuite permanent installer
+on:
+  release:
+    types: [published, edited]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: nexdetailsuite-permanent-installer
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'NexDetailSuite-v')
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Select highest stable version and verify installer
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" > releases.json
+          python3 - <<'PY'
+          import json, re, os
+          rows = [r for page in json.load(open("releases.json")) for r in page]
+          candidates = []
+          for r in rows:
+              m = re.fullmatch(r"NexDetailSuite-v(\d+)\.(\d+)\.(\d+)", r["tag_name"])
+              if m and not r["draft"] and not r["prerelease"]:
+                  candidates.append((tuple(map(int,m.groups())),r))
+          if not candidates:
+              raise SystemExit("No stable NexDetailSuite release found")
+          _, release = max(candidates,key=lambda x:x[0])
+          assets = [a for a in release["assets"] if a["name"] == "update.msi" and a["state"] == "uploaded"]
+          if len(assets) != 1 or not re.fullmatch(r"sha256:[a-f0-9]{64}", assets[0].get("digest") or ""):
+              raise SystemExit("Stable release missing verified installer digest; leaving alias unchanged")
+          a = assets[0]
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write("SOURCE_TAG="+release["tag_name"]+"\n")
+              f.write("EXPECTED_SHA="+a["digest"][7:]+"\n")
+          PY
+          gh release download "$SOURCE_TAG" --pattern update.msi --dir verified
+          printf '%s  %s\n' "$EXPECTED_SHA" verified/update.msi | sha256sum -c -
+      - name: Publish verified installer to permanent alias
+        shell: bash
+        run: |
+          set -euo pipefail
+          alias=NexDetailSuite-latest
+          if gh release view "$alias" --json tagName >/dev/null 2>&1; then
+            gh release upload "$alias" verified/update.msi --clobber
+            gh release edit "$alias" --latest=false --title "NexDetailSuite permanent download" --notes "Current stable installer: $SOURCE_TAG. This alias is for website downloads; version-specific releases and signed update feeds remain authoritative."
+          else
+            gh release create "$alias" verified/update.msi --target "${{ github.event.repository.default_branch }}" --latest=false --title "NexDetailSuite permanent download" --notes "Current stable installer: $SOURCE_TAG. This alias is for website downloads; version-specific releases and signed update feeds remain authoritative."
+          fi
+          actual=$(gh release view "$alias" --json assets --jq '.assets[] | select(.name=="update.msi") | .digest')
+          test "$actual" = "sha256:$EXPECTED_SHA"
