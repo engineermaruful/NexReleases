@@ -48,10 +48,13 @@ jobs:
           set -euo pipefail
           alias=NexDetailSuite-latest
           if gh release view "$alias" --json tagName >/dev/null 2>&1; then
-            gh release upload "$alias" verified/update.msi --clobber
+            old=$(gh api "repos/$GH_REPO/releases/tags/$alias" --jq '.assets[] | select(.name=="update.msi") | .digest')
+            if [ "$old" != "sha256:$EXPECTED_SHA" ]; then
+              gh release upload "$alias" verified/update.msi --clobber
+            fi
             gh release edit "$alias" --latest=false --title "NexDetailSuite permanent download" --notes "Current stable installer: $SOURCE_TAG. This alias is for website downloads; version-specific releases and signed update feeds remain authoritative."
           else
             gh release create "$alias" verified/update.msi --target "${{ github.event.repository.default_branch }}" --latest=false --title "NexDetailSuite permanent download" --notes "Current stable installer: $SOURCE_TAG. This alias is for website downloads; version-specific releases and signed update feeds remain authoritative."
           fi
-          actual=$(gh release view "$alias" --json assets --jq '.assets[] | select(.name=="update.msi") | .digest')
+          actual=$(gh api "repos/$GH_REPO/releases/tags/$alias" --jq '.assets[] | select(.name=="update.msi") | .digest')
           test "$actual" = "sha256:$EXPECTED_SHA"
