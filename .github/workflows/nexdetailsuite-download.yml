@@ -40,6 +40,10 @@ jobs:
               f.write("SOURCE_TAG="+release["tag_name"]+"\n")
               f.write("EXPECTED_SHA="+a["digest"][7:]+"\n")
           PY
+      - name: Download and verify selected installer
+        shell: bash
+        run: |
+          set -euo pipefail
           gh release download "$SOURCE_TAG" --pattern update.msi --dir verified
           printf '%s  %s\n' "$EXPECTED_SHA" verified/update.msi | sha256sum -c -
       - name: Publish verified installer to permanent alias
